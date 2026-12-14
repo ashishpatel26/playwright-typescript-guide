@@ -27,7 +27,7 @@ Cloud grids provide **remote browsers** — you run your test code locally or in
 
 | | BrowserStack | LambdaTest | Sauce Labs |
 |---|---|---|---|
-| Playwright support | ✅ Native CDPv2 | ✅ Native | ✅ Saucectl |
+| Playwright support | Playwright WebSocket | Playwright WebSocket | `saucectl` |
 | Real devices | ✅ Extensive | ✅ Good | ✅ Good |
 | Free tier | 100 min/month | 100 min/month | 2000 min free trial |
 | Parallelism | Up to 25 | Up to 25 | Up to 50 |
@@ -99,6 +99,44 @@ export default defineConfig({
 });
 ```
 
+## Playwright endpoints and browser CDP endpoints
+
+The `connectOptions.wsEndpoint` examples above connect using the Playwright protocol.
+The provider's hostname may include `cdp` even when its Playwright endpoint expects
+[`browserType.connect()`](https://playwright.dev/docs/api/class-browsertype#browser-type-connect).
+Confirm which client method the provider documents.
+
+An already running Chrome desktop can expose a browser-level CDP WebSocket. For
+example, start a [Cloudbrowser virtual browser](https://cloudbrowser.tv/virtual-browser)
+and create its CDP link. Use
+[`chromium.connectOverCDP()`](https://playwright.dev/docs/api/class-browsertype#browser-type-connect-over-cdp)
+for that endpoint. Playwright Test can keep its regular `page` and `context` fixtures
+by overriding the worker's `browser` fixture:
+
+```ts
+// cdp-fixtures.ts
+import { chromium, test as base } from '@playwright/test';
+
+export const test = base.extend({
+  browser: [async ({}, use) => {
+    const endpoint = process.env.CHROME_CDP_URL;
+    if (!endpoint) throw new Error('Set CHROME_CDP_URL to a browser-level CDP URL.');
+
+    const browser = await chromium.connectOverCDP(endpoint);
+    try {
+      await use(browser);
+    } finally {
+      await browser.close();
+    }
+  }, { scope: 'worker' }],
+});
+```
+
+Import `test` from `./cdp-fixtures` in the spec. Set `CHROME_CDP_URL` using your
+secret store to keep credentials out of source and logs. Playwright creates a
+fresh test context. The browser's existing default context is available separately.
+After the fixtures close, manage the remote browser through its provider.
+
 ## Testing Against Localhost (Tunnel)
 
 Cloud grids can't reach your `localhost` — use a tunnel:
@@ -146,7 +184,7 @@ export default defineConfig({
 | Visual regression | ✅ Yes (built-in visual testing) |
 
 <QuizCard client:only="react" storageKey="cloud-grids" questions={[
-  { q: "How does Playwright connect to a cloud testing grid like BrowserStack?", a: "Via a WebSocket CDP endpoint (`connectOptions.wsEndpoint`). Playwright connects over the network to a remote browser instance managed by the grid. The test code runs locally/in CI; the browser runs in the cloud." },
+  { q: "How does Playwright connect to a cloud testing grid like BrowserStack?", a: "Use the grid's Playwright WebSocket with `connectOptions.wsEndpoint`. A browser-level Chrome DevTools Protocol endpoint needs `chromium.connectOverCDP()`. The test code runs locally or in CI while the browser runs on the remote host." },
   { q: "What is a tunnel (BrowserStack Local / LT Tunnel) and when is it needed?", a: "A tunnel creates a secure connection between the cloud grid and your local/private network. Required when the app under test is on localhost or a private URL the cloud grid can't reach directly." },
   { q: "What are the cost trade-offs of running the full regression suite on a cloud grid?", a: "Cloud grids charge per minute per parallel session. A 400-test suite × 2 minutes each = 800 minutes. At typical pricing (~$0.05/min), that's $40 per full run. Reserve grids for cross-browser / device checks; run unit/smoke in CI.", senior: "Track grid usage by build. Alert when a run exceeds budget threshold — common cause is accidentally running all 400 tests on 10 browsers." },
   { q: "Why is the `build` capability important when using cloud grids?", a: "Groups tests from the same run together in the grid's dashboard. Without it, individual tests appear as isolated entries. Use CI run ID (`process.env.GITHUB_RUN_ID`) for traceability." }
